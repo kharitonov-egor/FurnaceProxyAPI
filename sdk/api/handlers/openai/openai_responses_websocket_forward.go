@@ -153,7 +153,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				}
 				continue
 			}
-			return completeResponsesWebsocketLocalInterrupt(writer, wsTimelineLog, cancel, interruptPayload, outputItemsByIndex, outputItemsFallback, pendingToolCallIDs)
+			return completeResponsesWebsocketLocalInterrupt(writer, wsTimelineLog, opts.localInterrupt, cancel, interruptPayload, outputItemsByIndex, outputItemsFallback, pendingToolCallIDs)
 		case <-c.Request.Context().Done():
 			cancel(c.Request.Context().Err())
 			return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, c.Request.Context().Err()
@@ -222,7 +222,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			if opts.localInterrupt != nil {
 				if interruptPayload := opts.localInterrupt.takeClaimed(); interruptPayload != nil {
 					if !turnEnded {
-						return completeResponsesWebsocketLocalInterrupt(writer, wsTimelineLog, cancel, interruptPayload, outputItemsByIndex, outputItemsFallback, pendingToolCallIDs)
+						return completeResponsesWebsocketLocalInterrupt(writer, wsTimelineLog, opts.localInterrupt, cancel, interruptPayload, outputItemsByIndex, outputItemsFallback, pendingToolCallIDs)
 					}
 					// The response is over: reject instead of fabricating an
 					// incomplete event, then keep forwarding this chunk.
@@ -325,6 +325,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				// 	websocketPayloadEventType(payloads[i]),
 				// 	websocketPayloadPreview(payloads[i]),
 				// )
+				if turnEnded && opts.localInterrupt != nil {
+					opts.localInterrupt.markResponseTerminal(responseCompletedIDFromPayload(payloads[i]))
+				}
 				if turnEnded && opts.localInterrupt != nil && opts.localInterrupt.isActive() {
 					// Stop claiming local interrupts before the client can see
 					// the terminal event; a later frame is then rejected by
@@ -352,6 +355,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 func completeResponsesWebsocketLocalInterrupt(
 	writer *responsesWebsocketWriter,
 	wsTimelineLog websocketTimelineAppender,
+	local *responsesLocalInterrupt,
 	cancel handlers.APIHandlerCancelFunc,
 	payload []byte,
 	outputItemsByIndex map[int64][]byte,
@@ -369,6 +373,7 @@ func completeResponsesWebsocketLocalInterrupt(
 		cancel(errSet)
 		return output, responseID, sortedStringSet(pendingToolCallIDs), nil, errSet
 	}
+	local.markResponseTerminal(responseID)
 	if errWrite := writeResponsesWebsocketPayload(writer, wsTimelineLog, incompleteDoc.Bytes(), time.Now()); errWrite != nil {
 		cancel(errWrite)
 		return output, responseID, sortedStringSet(pendingToolCallIDs), nil, errWrite

@@ -34,10 +34,13 @@ type responsesLocalInterrupt struct {
 	active       bool
 	wsTurnActive bool
 	frames       chan []byte
+	// terminalIDs lives as long as the client socket. It covers HTTP upstreams,
+	// where no upstream websocket session records finished responses.
+	terminalIDs map[string]struct{}
 }
 
 func newResponsesLocalInterrupt() *responsesLocalInterrupt {
-	return &responsesLocalInterrupt{frames: make(chan []byte, 1)}
+	return &responsesLocalInterrupt{frames: make(chan []byte, 1), terminalIDs: make(map[string]struct{})}
 }
 
 // begin activates claims for a turn and records its ownership in the same
@@ -126,6 +129,27 @@ func (s *responsesLocalInterrupt) deliver(payload []byte) bool {
 	}
 }
 
+// markResponseTerminal must run before the terminal event is written, so a
+// client reacting to that event can never interrupt an unrecorded response.
+func (s *responsesLocalInterrupt) markResponseTerminal(responseID string) {
+	if s == nil || responseID == "" {
+		return
+	}
+	s.mu.Lock()
+	s.terminalIDs[responseID] = struct{}{}
+	s.mu.Unlock()
+}
+
+func (s *responsesLocalInterrupt) isResponseTerminal(responseID string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, terminal := s.terminalIDs[responseID]
+	return terminal
+}
+
 func (s *responsesLocalInterrupt) framesChan() <-chan []byte {
 	if s == nil {
 		return nil
@@ -170,6 +194,11 @@ func readResponsesWebsocketInput(ctx context.Context, cancel context.CancelCause
 			// response_id, mode, and extension fields must reach upstream unchanged.
 			if json.Valid(payload) && ojson.GetBytesNoCopy(payload, "type").String() == "response.interrupt" {
 				appendResponsesInterruptDiagnostic(timeline, payload, "")
+				targetID := strings.TrimSpace(ojson.GetBytesNoCopy(payload, "response_id").String())
+				if local.isResponseTerminal(targetID) {
+					appendResponsesInterruptDiagnostic(timeline, payload, "already_terminal")
+					continue
+				}
 				errInterrupt := interrupt(payload)
 				switch {
 				case errInterrupt == nil:
@@ -177,6 +206,10 @@ func readResponsesWebsocketInput(ctx context.Context, cancel context.CancelCause
 					continue
 				case errors.Is(errInterrupt, cliproxyexecutor.ErrNoActiveUpstreamWebsocket) && local.deliver(payload):
 					appendResponsesInterruptDiagnostic(timeline, payload, "local_http")
+					continue
+				case local.isResponseTerminal(targetID):
+					// The response finished while this frame was being routed.
+					appendResponsesInterruptDiagnostic(timeline, payload, "already_terminal")
 					continue
 				default:
 					appendResponsesInterruptDiagnostic(timeline, payload, "rejected")
