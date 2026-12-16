@@ -1,14 +1,15 @@
 package auth
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/regexp"
 )
 
 const (
@@ -95,9 +96,8 @@ func (b LimitBucket) appliesTo(model string) bool {
 	if model == "" {
 		return false
 	}
-	key := canonicalModelKey(model)
 	for _, observed := range b.Models {
-		if canonicalModelKey(observed) == key {
+		if sameCanonicalModelKey(observed, model) {
 			return true
 		}
 	}

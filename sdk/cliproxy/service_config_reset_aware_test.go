@@ -1,6 +1,7 @@
 package cliproxy
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -52,5 +53,41 @@ func TestNormalizedRoutingRuntimeStateDefaultsUnchanged(t *testing.T) {
 	}
 	if _, ok := newRoutingSelector(state).(*coreauth.RoundRobinSelector); !ok {
 		t.Fatalf("default selector changed")
+	}
+}
+
+func TestApplyManagerConfigReloadsResetAwareSettings(t *testing.T) {
+	runtime := newResetAwareRuntime(filepath.Join(t.TempDir(), "config.yaml"))
+	service := &Service{coreManager: coreauth.NewManager(nil, nil, nil), resetAware: runtime}
+	t.Cleanup(runtime.stop)
+	apply := func(weeklyThreshold float64, sequence uint64, rebindModels ...string) (coreauth.Selector, *coreauth.ResetAwareSelector) {
+		t.Helper()
+		cfg := &internalconfig.Config{}
+		cfg.Routing.Strategy = resetAwareStrategy
+		cfg.Routing.SessionAffinity = true
+		cfg.Routing.SessionAffinityRebindOnModels = rebindModels
+		cfg.Routing.ResetAware = internalconfig.ResetAwareRoutingConfig{WeeklyThreshold: weeklyThreshold, RefreshInterval: "0"}
+		if !service.applyManagerConfig(context.Background(), configCommit{cfg: cfg, sequence: sequence}) {
+			t.Fatal("applyManagerConfig failed")
+		}
+		selector := service.coreManager.Selector()
+		resetAware, ok := coreauth.ResetAwareSelectorOf(selector)
+		if !ok {
+			t.Fatalf("selector = %T, want reset-aware", selector)
+		}
+		return selector, resetAware
+	}
+
+	first, resetAware := apply(98, 1)
+	tracker := resetAware.Tracker()
+	if kept, _ := apply(98, 2, "pinned-model"); kept != first {
+		t.Fatal("a rebind-on-models change must keep the selector and its session bindings")
+	}
+	_, changed := apply(90, 3, "pinned-model")
+	if got := changed.Options().WeeklyThreshold; got != 90 {
+		t.Fatalf("weekly threshold after reload = %v, want 90", got)
+	}
+	if changed.Tracker() != tracker {
+		t.Fatal("a reload must keep cached limits")
 	}
 }

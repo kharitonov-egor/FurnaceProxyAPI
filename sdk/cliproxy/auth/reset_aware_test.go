@@ -156,7 +156,7 @@ func TestResetAwareCodexPerModelHeaderBucket(t *testing.T) {
 	signals["X-Codex-Additional-Spark-Secondary-Used-Percent"] = "100"
 	signals["X-Codex-Additional-Spark-Secondary-Window-Minutes"] = "10080"
 	signals["X-Codex-Additional-Spark-Secondary-Reset-At"] = strconv.FormatInt(now.Add(24*time.Hour).Unix(), 10)
-	authA.ModelStates = map[string]*ModelState{"gpt-spark-test": {Status: StatusActive, Quota: QuotaState{ObservedAt: now, Signals: signals}}}
+	authA.ModelStates = map[string]*ModelState{"GPT-Spark-Test": {Status: StatusActive, Quota: QuotaState{ObservedAt: now, Signals: signals}}}
 	authB := codexTestAuth("acct-b", now, 10, 30, now.Add(48*time.Hour))
 	selector := fixedResetAwareSelector(now, DefaultResetAwareOptions())
 	auths := []*Auth{authA, authB}
